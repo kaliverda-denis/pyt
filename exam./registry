@@ -1,4 +1,3 @@
-
 from dataclasses import dataclass
 from functools import wraps
 
@@ -48,7 +47,7 @@ class Employee:
 
 class Registry:
     def __init__(self):
-        self._items = {}
+        self._items = {}  # порожній словник
 
     @log_call("ADD")
     @require_role("hr", "admin")
