@@ -1,1 +1,117 @@
 
+from dataclasses import dataclass
+from functools import wraps
+
+CONFIG = {"log": True, "access": True, "audit": True, "validate": True, "role": "hr"} # Можна вимкнути конфігурацію цим словником
+
+
+def log_call(prefix="LOG"): #декоратор з параметрами
+    def decorator(func):
+        @wraps(func)   #копіює метадані
+        def wrapper(*args, **kwargs): # *повертає кортеж, **повертає словник
+            if CONFIG["log"]:
+                print(f"[{prefix}] виклик {func.__name__}")
+            return func(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
+def require_role(*roles):
+    def decorator(func):
+        @wraps(func)   
+        def wrapper(*args, **kwargs):
+            if CONFIG["access"] and CONFIG["role"] not in roles: 
+                raise PermissionError(f"Роль '{CONFIG['role']}' не має доступу до {func.__name__}")
+            return func(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
+@dataclass
+class Position:
+    title: str
+    salary: int
+
+
+@dataclass
+class Contact:
+    email: str
+    phone: str
+
+
+@dataclass
+class Employee:
+    name: str
+    position: Position
+    contact: Contact
+
+
+class Registry:
+    def __init__(self):
+        self._items = {}
+
+    @log_call("ADD")
+    @require_role("hr", "admin")
+    def add(self, employee):
+        self._items[employee.name] = employee
+
+    @log_call("GET")
+    def get(self, name):
+        return self._items.get(name)
+
+    @log_call("REMOVE")
+    @require_role("admin")
+    def remove(self, name):
+        self._items.pop(name, None)
+
+
+class Wrapper:
+    def __init__(self, inner):
+        self._inner = inner
+
+    def __getattr__(self, name):    
+        return getattr(self._inner, name)
+
+
+class ValidationWrapper(Wrapper):
+    def add(self, employee):
+        if CONFIG["validate"] and not employee.name.strip():
+            raise ValueError("Ім'я не може бути порожнім")
+        return self._inner.add(employee)
+
+
+class AuditWrapper(Wrapper):
+    def __init__(self, inner):
+        super().__init__(inner) #викликає конструктор батька
+        self.journal = []
+
+    def add(self, employee):
+        result = self._inner.add(employee)
+        if CONFIG["audit"]: #якщо аудит увимкнений, додаємо запис у журнал
+            self.journal.append(f"додано {employee.name}")
+        return result
+
+
+if __name__ == "__main__":
+    emp = Employee("Іван", Position("Менеджер", 30000), Contact("ivan@farma.com", "123"))
+
+    reg1 = AuditWrapper(ValidationWrapper(Registry()))
+    reg2 = ValidationWrapper(AuditWrapper(Registry()))
+
+    reg1.add(emp)
+    reg2.add(emp)
+    print(reg1.get("Іван"))
+    print(reg1.journal, reg2.journal)
+
+    CONFIG["role"] = "guest"
+    try:
+        reg1.add(emp)
+    except PermissionError as e:
+        print("Помилка:", e)
+
+    CONFIG["access"] = False
+    CONFIG["audit"] = False
+    reg1.add(emp)
+    print(reg1.journal)
+
+    print(Registry.add.__name__)
